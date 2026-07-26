@@ -27,7 +27,6 @@ export const compartilharListaPorEmail = createServerFn({ method: "POST" })
     // Look up target user by email via admin client (server-only).
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const emailLower = data.email.toLowerCase();
-    // @ts-expect-error admin API accepts filter option
     const { data: usersData, error: usersErr } = await supabaseAdmin.auth.admin.listUsers({
       page: 1,
       perPage: 200,
