@@ -12,4 +12,12 @@ export default defineConfig({
     // nitro/vite builds from this
     server: { entry: "server" },
   },
+  vite: {
+    optimizeDeps: {
+      // O leitor de código de barras importa isto sob demanda. Sem declarar
+      // aqui, o Vite só descobre a dependência no primeiro uso e recarrega a
+      // página no meio da leitura — o que derruba a câmera.
+      include: ["@zxing/browser"],
+    },
+  },
 });

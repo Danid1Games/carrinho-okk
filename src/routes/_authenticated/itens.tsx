@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, useRef, useEffect } from "react";
+import { useMemo, useState, useRef, useEffect, useCallback } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/PageHeader";
@@ -27,7 +28,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
-import { Plus, Search, Package, Trash2 } from "lucide-react";
+import { Plus, Search, Package, Trash2, Barcode, Loader2 } from "lucide-react";
+import { ScannerCodigoBarras } from "@/components/ScannerCodigoBarras";
+import { buscarProdutoPorCodigo } from "@/lib/produtos.functions";
 
 type Item = {
   id: string;
@@ -40,12 +43,7 @@ type Item = {
 const itemSchema = z.object({
   nome: z.string().trim().min(1, "Informe o nome").max(120, "Nome muito longo"),
   marca: z.string().trim().max(80, "Marca muito longa").optional().or(z.literal("")),
-  codigo_barras: z
-    .string()
-    .trim()
-    .max(64, "Código muito longo")
-    .optional()
-    .or(z.literal("")),
+  codigo_barras: z.string().trim().max(64, "Código muito longo").optional().or(z.literal("")),
 });
 
 export const Route = createFileRoute("/_authenticated/itens")({
@@ -63,6 +61,8 @@ function ItensPage() {
   const [busca, setBusca] = useState("");
   const [editing, setEditing] = useState<Item | null>(null);
   const [creating, setCreating] = useState(false);
+  const [scanBusca, setScanBusca] = useState(false);
+  const [codigoNovo, setCodigoNovo] = useState("");
 
   const { data: itens = [], isLoading } = useQuery({
     queryKey: ["itens"],
@@ -142,15 +142,26 @@ function ItensPage() {
     <>
       <PageHeader title="Itens" subtitle="Seu catálogo de produtos" />
 
-      <div className="relative mb-4">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={busca}
-          onChange={(e) => setBusca(e.target.value)}
-          placeholder="Buscar por nome, marca ou código"
-          className="h-12 pl-9"
-          inputMode="search"
-        />
+      <div className="mb-4 flex gap-2">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Buscar por nome, marca ou código"
+            className="h-12 pl-9"
+            inputMode="search"
+          />
+        </div>
+        <Button
+          size="icon"
+          variant="outline"
+          className="h-12 w-12 shrink-0"
+          aria-label="Ler código de barras"
+          onClick={() => setScanBusca(true)}
+        >
+          <Barcode className="h-5 w-5" />
+        </Button>
       </div>
 
       {isLoading ? (
@@ -179,8 +190,7 @@ function ItensPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{item.nome}</p>
                   <p className="truncate text-xs text-muted-foreground">
-                    {[item.marca, item.codigo_barras].filter(Boolean).join(" • ") ||
-                      "Sem marca"}
+                    {[item.marca, item.codigo_barras].filter(Boolean).join(" • ") || "Sem marca"}
                   </p>
                 </div>
               </button>
@@ -193,16 +203,39 @@ function ItensPage() {
       <button
         type="button"
         aria-label="Adicionar item"
-        onClick={() => setCreating(true)}
-        className="fixed bottom-24 right-5 z-40 grid h-14 w-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform active:scale-95"
+        onClick={() => {
+          setCodigoNovo("");
+          setCreating(true);
+        }}
+        className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-5 z-40 grid h-14 w-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform active:scale-95"
       >
         <Plus className="h-6 w-6" />
       </button>
+
+      <ScannerCodigoBarras
+        open={scanBusca}
+        onOpenChange={setScanBusca}
+        titulo="Buscar por código"
+        descricao="Leia o código para achar ou cadastrar o produto."
+        onDetectado={(codigo) => {
+          const achado = itens.find((i) => i.codigo_barras === codigo);
+          if (achado) {
+            setBusca(codigo);
+            setEditing(achado);
+            toast.success(`Encontrado: ${achado.nome}`);
+          } else {
+            setCodigoNovo(codigo);
+            setCreating(true);
+            toast.info("Código novo. Complete o cadastro.");
+          }
+        }}
+      />
 
       <ItemFormDialog
         open={creating}
         onOpenChange={setCreating}
         title="Novo item"
+        initial={codigoNovo ? { codigo_barras: codigoNovo } : undefined}
         onSubmit={(v) =>
           saveMutation.mutate({
             nome: v.nome,
@@ -258,14 +291,43 @@ function ItemFormDialog({
   const [codigo, setCodigo] = useState(initial?.codigo_barras ?? "");
   const [erro, setErro] = useState<string | null>(null);
   const [confirmDel, setConfirmDel] = useState(false);
+  const [scanCampo, setScanCampo] = useState(false);
+  const [identificando, setIdentificando] = useState(false);
+  const buscarProduto = useServerFn(buscarProdutoPorCodigo);
+
+  /** Consulta a base pública e preenche o que ainda estiver em branco. */
+  const identificar = useCallback(
+    async (codigoLido: string) => {
+      setIdentificando(true);
+      try {
+        const r = await buscarProduto({ data: { codigo: codigoLido } });
+        if (r.encontrado) {
+          setNome((n) => (n.trim() ? n : r.nome));
+          setMarca((m) => (m.trim() ? m : r.marca));
+          toast.success(`Identificado: ${r.nome}`);
+        } else {
+          toast.info("Código não encontrado na base pública. Digite o nome.");
+        }
+      } catch {
+        toast.error("Não deu para consultar o código agora.");
+      } finally {
+        setIdentificando(false);
+      }
+    },
+    [buscarProduto],
+  );
 
   // Reset when opening
-  const key = `${open}-${initial?.id ?? "new"}`;
+  const key = `${open}-${initial?.id ?? "new"}-${initial?.codigo_barras ?? ""}`;
   useMemoReset(key, () => {
     setNome(initial?.nome ?? "");
     setMarca(initial?.marca ?? "");
     setCodigo(initial?.codigo_barras ?? "");
     setErro(null);
+    // Aberto por leitura de código, sem nome ainda: identifica sozinho.
+    if (open && initial?.codigo_barras && !initial?.nome) {
+      identificar(initial.codigo_barras);
+    }
   });
 
   function submit(e: React.FormEvent) {
@@ -297,7 +359,15 @@ function ItemFormDialog({
           </DialogHeader>
           <form onSubmit={submit} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="f-nome">Nome *</Label>
+              <Label htmlFor="f-nome" className="flex items-center gap-2">
+                Nome *
+                {identificando && (
+                  <span className="flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    identificando pelo código…
+                  </span>
+                )}
+              </Label>
               <Input
                 id="f-nome"
                 value={nome}
@@ -322,15 +392,27 @@ function ItemFormDialog({
             </div>
             <div className="space-y-2">
               <Label htmlFor="f-cod">Código de barras</Label>
-              <Input
-                id="f-cod"
-                value={codigo}
-                onChange={(e) => setCodigo(e.target.value)}
-                placeholder="Opcional"
-                className="h-12"
-                inputMode="numeric"
-                maxLength={64}
-              />
+              <div className="flex gap-2">
+                <Input
+                  id="f-cod"
+                  value={codigo}
+                  onChange={(e) => setCodigo(e.target.value)}
+                  placeholder="Opcional"
+                  className="h-12 flex-1"
+                  inputMode="numeric"
+                  maxLength={64}
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="outline"
+                  className="h-12 w-12 shrink-0"
+                  aria-label="Ler código de barras"
+                  onClick={() => setScanCampo(true)}
+                >
+                  <Barcode className="h-5 w-5" />
+                </Button>
+              </div>
             </div>
             {erro && <p className="text-sm text-destructive">{erro}</p>}
             <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:justify-between">
@@ -356,6 +438,15 @@ function ItemFormDialog({
           </form>
         </DialogContent>
       </Dialog>
+
+      <ScannerCodigoBarras
+        open={scanCampo}
+        onOpenChange={setScanCampo}
+        onDetectado={(c) => {
+          setCodigo(c);
+          identificar(c);
+        }}
+      />
 
       <AlertDialog open={confirmDel} onOpenChange={setConfirmDel}>
         <AlertDialogContent>

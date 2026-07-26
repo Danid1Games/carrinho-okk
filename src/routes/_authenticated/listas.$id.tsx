@@ -1,6 +1,6 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/PageHeader";
@@ -25,9 +25,24 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   ArrowLeft,
+  Barcode,
+  Check,
+  Loader2,
   Minus,
+  Pencil,
   Plus,
+  RotateCcw,
   Search,
   Share2,
   Trash2,
@@ -35,10 +50,9 @@ import {
   ArrowRightLeft,
   Package,
 } from "lucide-react";
-import {
-  compartilharListaPorEmail,
-  listarMembrosDaLista,
-} from "@/lib/listas.functions";
+import { compartilharListaPorEmail, listarMembrosDaLista } from "@/lib/listas.functions";
+import { buscarProdutoPorCodigo } from "@/lib/produtos.functions";
+import { ScannerCodigoBarras } from "@/components/ScannerCodigoBarras";
 
 type Lista = {
   id: string;
@@ -52,6 +66,7 @@ type ItemCat = {
   id: string;
   nome: string;
   marca: string | null;
+  codigo_barras: string | null;
 };
 
 type ListaItem = {
@@ -77,7 +92,14 @@ function ListaDetalhePage() {
   const qc = useQueryClient();
   const [addingOpen, setAddingOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [moveItem, setMoveItem] = useState<ListaItem | null>(null);
+
+  const { data: meuId } = useQuery({
+    queryKey: ["meu-id"],
+    queryFn: async () => (await supabase.auth.getUser()).data.user?.id ?? null,
+    staleTime: Infinity,
+  });
 
   const { data: lista } = useQuery({
     queryKey: ["lista", listaId],
@@ -137,32 +159,23 @@ function ListaDetalhePage() {
   return (
     <>
       <div className="mb-3 flex items-center gap-2">
-        <Button
-          asChild
-          variant="ghost"
-          size="icon"
-          className="-ml-2 h-10 w-10"
-          aria-label="Voltar"
-        >
+        <Button asChild variant="ghost" size="icon" className="-ml-2 h-10 w-10" aria-label="Voltar">
           <Link to="/listas">
             <ArrowLeft className="h-5 w-5" />
           </Link>
         </Button>
         <div className="min-w-0 flex-1">
-          <PageHeader
-            title={lista?.nome ?? "Lista"}
-            subtitle={lista?.mercado ?? "Sem mercado"}
-          />
+          <PageHeader title={lista?.nome ?? "Lista"} subtitle={lista?.mercado ?? "Sem mercado"} />
         </div>
       </div>
 
       <div className="mb-4 flex gap-2">
-        <Button
-          size="lg"
-          variant="outline"
-          className="flex-1"
-          onClick={() => setShareOpen(true)}
-        >
+        {lista?.dono === meuId && (
+          <Button size="lg" variant="outline" className="flex-1" onClick={() => setEditOpen(true)}>
+            <Pencil className="mr-2 h-4 w-4" /> Editar
+          </Button>
+        )}
+        <Button size="lg" variant="outline" className="flex-1" onClick={() => setShareOpen(true)}>
           <Share2 className="mr-2 h-4 w-4" /> Compartilhar
         </Button>
       </div>
@@ -249,7 +262,7 @@ function ListaDetalhePage() {
         type="button"
         aria-label="Adicionar item"
         onClick={() => setAddingOpen(true)}
-        className="fixed bottom-24 right-5 z-40 grid h-14 w-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform active:scale-95"
+        className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-5 z-40 grid h-14 w-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform active:scale-95"
       >
         <Plus className="h-6 w-6" />
       </button>
@@ -261,17 +274,192 @@ function ListaDetalhePage() {
         itensNaLista={itensLista.map((i) => i.item_id)}
       />
 
-      <CompartilharDialog
-        open={shareOpen}
-        onOpenChange={setShareOpen}
-        listaId={listaId}
-      />
+      <EditarListaDialog open={editOpen} onOpenChange={setEditOpen} lista={lista ?? null} />
+
+      <CompartilharDialog open={shareOpen} onOpenChange={setShareOpen} listaId={listaId} />
 
       <MoverItemDialog
         item={moveItem}
         onOpenChange={(o) => !o && setMoveItem(null)}
         listaAtualId={listaId}
       />
+    </>
+  );
+}
+
+/** Renomear, trocar o mercado, reabrir/finalizar ou excluir a lista. */
+function EditarListaDialog({
+  open,
+  onOpenChange,
+  lista,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  lista: Lista | null;
+}) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [nome, setNome] = useState("");
+  const [mercado, setMercado] = useState("");
+  const [confirmDel, setConfirmDel] = useState(false);
+
+  useEffect(() => {
+    if (open && lista) {
+      setNome(lista.nome);
+      setMercado(lista.mercado ?? "");
+    }
+  }, [open, lista]);
+
+  function invalidar() {
+    qc.invalidateQueries({ queryKey: ["lista", lista?.id] });
+    qc.invalidateQueries({ queryKey: ["listas"] });
+    qc.invalidateQueries({ queryKey: ["listas-proprias"] });
+  }
+
+  const salvarMutation = useMutation({
+    mutationFn: async () => {
+      const limpo = nome.trim();
+      if (!limpo) throw new Error("Informe o nome da lista");
+      const { error } = await supabase
+        .from("listas")
+        .update({ nome: limpo, mercado: mercado.trim() || null })
+        .eq("id", lista!.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      invalidar();
+      toast.success("Lista atualizada");
+      onOpenChange(false);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: async (novo: string) => {
+      const { error } = await supabase.from("listas").update({ status: novo }).eq("id", lista!.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      invalidar();
+      toast.success("Situação da lista alterada");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const excluirMutation = useMutation({
+    mutationFn: async () => {
+      const { error } = await supabase.from("listas").delete().eq("id", lista!.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      invalidar();
+      toast.success("Lista excluída");
+      onOpenChange(false);
+      navigate({ to: "/listas" });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const finalizada = lista?.status === "finalizada";
+  const ocupado = salvarMutation.isPending || statusMutation.isPending || excluirMutation.isPending;
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-h-[85vh] max-w-md overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Editar lista</DialogTitle>
+            <DialogDescription>Mude o nome, o mercado ou a situação.</DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              salvarMutation.mutate();
+            }}
+            className="space-y-4"
+          >
+            <div className="space-y-2">
+              <Label htmlFor="e-nome">Nome *</Label>
+              <Input
+                id="e-nome"
+                value={nome}
+                onChange={(e) => setNome(e.target.value)}
+                placeholder="Ex.: Compras da semana"
+                className="h-12"
+                required
+                maxLength={120}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="e-mercado">Mercado</Label>
+              <Input
+                id="e-mercado"
+                value={mercado}
+                onChange={(e) => setMercado(e.target.value)}
+                placeholder="Opcional"
+                className="h-12"
+                maxLength={120}
+              />
+            </div>
+            <Button type="submit" size="lg" className="w-full" disabled={ocupado}>
+              {salvarMutation.isPending ? "Salvando…" : "Salvar"}
+            </Button>
+          </form>
+
+          <div className="space-y-2 border-t border-border pt-4">
+            <Button
+              size="lg"
+              variant="outline"
+              className="w-full"
+              disabled={ocupado}
+              onClick={() => statusMutation.mutate(finalizada ? "aberta" : "finalizada")}
+            >
+              {finalizada ? (
+                <>
+                  <RotateCcw className="mr-2 h-4 w-4" /> Reabrir lista
+                </>
+              ) : (
+                <>
+                  <Check className="mr-2 h-4 w-4" /> Marcar como finalizada
+                </>
+              )}
+            </Button>
+            <Button
+              size="lg"
+              variant="destructive"
+              className="w-full"
+              disabled={ocupado}
+              onClick={() => setConfirmDel(true)}
+            >
+              <Trash2 className="mr-2 h-4 w-4" /> Excluir lista
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={confirmDel} onOpenChange={setConfirmDel}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir esta lista?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Os itens desta lista serão removidos junto. Seu catálogo e o histórico de compras não
+              são afetados.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmDel(false);
+                excluirMutation.mutate();
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }
@@ -289,13 +477,18 @@ function AdicionarItensDialog({
 }) {
   const qc = useQueryClient();
   const [busca, setBusca] = useState("");
+  const [scanOpen, setScanOpen] = useState(false);
+  const [identificando, setIdentificando] = useState(false);
+  // Código lido que ainda não existe: fica pendente até o cadastro rápido.
+  const [pendente, setPendente] = useState<{ codigo: string; marca: string } | null>(null);
+  const buscarProduto = useServerFn(buscarProdutoPorCodigo);
 
   const { data: catalogo = [] } = useQuery({
     queryKey: ["itens"],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("itens")
-        .select("id, nome, marca")
+        .select("id, nome, marca, codigo_barras, criado_em")
         .order("nome", { ascending: true });
       if (error) throw error;
       return data as ItemCat[];
@@ -308,11 +501,15 @@ function AdicionarItensDialog({
     const base = catalogo.filter((i) => !itensNaLista.includes(i.id));
     if (!q) return base;
     return base.filter(
-      (i) =>
-        i.nome.toLowerCase().includes(q) ||
-        (i.marca ?? "").toLowerCase().includes(q),
+      (i) => i.nome.toLowerCase().includes(q) || (i.marca ?? "").toLowerCase().includes(q),
     );
   }, [catalogo, busca, itensNaLista]);
+
+  const nomeExiste = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    if (!q) return true;
+    return catalogo.some((i) => i.nome.trim().toLowerCase() === q);
+  }, [catalogo, busca]);
 
   const addMutation = useMutation({
     mutationFn: async (item_id: string) => {
@@ -325,26 +522,139 @@ function AdicionarItensDialog({
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const criarMutation = useMutation({
+    mutationFn: async (nome: string) => {
+      const { data: userData, error: uErr } = await supabase.auth.getUser();
+      if (uErr || !userData.user) throw uErr ?? new Error("Sem sessão");
+      const { data: novo, error } = await supabase
+        .from("itens")
+        .insert({
+          nome,
+          marca: pendente?.marca || null,
+          codigo_barras: pendente?.codigo ?? null,
+          dono: userData.user.id,
+        })
+        .select("id")
+        .single();
+      if (error) throw error;
+      const { error: liErr } = await supabase
+        .from("lista_itens")
+        .insert({ lista_id: listaId, item_id: novo.id, quantidade: 1 });
+      if (liErr) throw liErr;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["itens"] });
+      qc.invalidateQueries({ queryKey: ["lista-itens", listaId] });
+      toast.success("Item cadastrado e adicionado");
+      setBusca("");
+      setPendente(null);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  async function aoLerCodigo(codigo: string) {
+    const doCatalogo = catalogo.find((i) => i.codigo_barras === codigo);
+    if (doCatalogo) {
+      if (itensNaLista.includes(doCatalogo.id)) {
+        toast.info(`${doCatalogo.nome} já está na lista`);
+      } else {
+        addMutation.mutate(doCatalogo.id);
+        toast.success(`${doCatalogo.nome} adicionado`);
+      }
+      return;
+    }
+    // Fora do catálogo: tenta identificar na base pública.
+    setIdentificando(true);
+    try {
+      const r = await buscarProduto({ data: { codigo } });
+      if (r.encontrado) {
+        setBusca(r.nome);
+        setPendente({ codigo, marca: r.marca });
+        toast.success(`Identificado: ${r.nome}`);
+      } else {
+        setBusca("");
+        setPendente({ codigo, marca: "" });
+        toast.info("Código novo. Digite o nome do produto.");
+      }
+    } catch {
+      setPendente({ codigo, marca: "" });
+      toast.error("Não deu para consultar o código agora.");
+    } finally {
+      setIdentificando(false);
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85vh] max-w-md flex-col">
         <DialogHeader>
           <DialogTitle>Adicionar itens</DialogTitle>
-          <DialogDescription>Escolha do seu catálogo.</DialogDescription>
+          <DialogDescription>
+            Escolha do catálogo, leia o código ou cadastre na hora.
+          </DialogDescription>
         </DialogHeader>
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar item"
-            className="h-11 pl-9"
-          />
+        <div className="flex gap-2">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar ou digitar um nome novo"
+              className="h-11 pl-9"
+            />
+          </div>
+          <Button
+            size="icon"
+            variant="outline"
+            className="h-11 w-11 shrink-0"
+            aria-label="Ler código de barras"
+            onClick={() => setScanOpen(true)}
+            disabled={identificando}
+          >
+            {identificando ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : (
+              <Barcode className="h-5 w-5" />
+            )}
+          </Button>
         </div>
+
+        {pendente && (
+          <p className="flex items-center gap-2 rounded-lg bg-secondary px-3 py-2 text-xs">
+            <Barcode className="h-3 w-3 shrink-0" />
+            <span className="truncate tabular-nums">
+              Código {pendente.codigo} será salvo no item novo
+            </span>
+          </p>
+        )}
+
+        {busca.trim() && !nomeExiste && (
+          <Button
+            size="lg"
+            variant="outline"
+            className="w-full"
+            disabled={criarMutation.isPending}
+            onClick={() => criarMutation.mutate(busca.trim())}
+          >
+            <Plus className="mr-2 h-4 w-4" />
+            Cadastrar “{busca.trim()}” e adicionar
+          </Button>
+        )}
+
+        <ScannerCodigoBarras
+          open={scanOpen}
+          onOpenChange={setScanOpen}
+          titulo="Ler produto"
+          descricao="O item entra na lista pelo código de barras."
+          onDetectado={aoLerCodigo}
+        />
+
         <div className="-mx-2 flex-1 overflow-y-auto px-2">
           {filtrados.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
-              Nada por aqui. Cadastre novos itens na aba Itens.
+              {busca.trim()
+                ? "Nenhum item do catálogo com esse nome."
+                : "Catálogo vazio. Digite um nome acima para cadastrar."}
             </p>
           ) : (
             <ul className="space-y-2 py-2">
@@ -416,9 +726,7 @@ function CompartilharDialog({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Compartilhar lista</DialogTitle>
-          <DialogDescription>
-            Digite o e-mail de outra pessoa cadastrada.
-          </DialogDescription>
+          <DialogDescription>Digite o e-mail de outra pessoa cadastrada.</DialogDescription>
         </DialogHeader>
         <form
           onSubmit={(e) => {
@@ -449,16 +757,11 @@ function CompartilharDialog({
             <Users className="h-4 w-4" /> Quem tem acesso
           </p>
           {membros.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Só você por enquanto.
-            </p>
+            <p className="text-sm text-muted-foreground">Só você por enquanto.</p>
           ) : (
             <ul className="space-y-1">
               {membros.map((m) => (
-                <li
-                  key={m.id}
-                  className="rounded-md bg-secondary px-3 py-2 text-sm"
-                >
+                <li key={m.id} className="rounded-md bg-secondary px-3 py-2 text-sm">
                   {m.email || m.user_id}
                 </li>
               ))}
@@ -507,10 +810,7 @@ function MoverItemDialog({
         quantidade: item.quantidade,
       });
       if (insErr) throw insErr;
-      const { error: delErr } = await supabase
-        .from("lista_itens")
-        .delete()
-        .eq("id", item.id);
+      const { error: delErr } = await supabase.from("lista_itens").delete().eq("id", item.id);
       if (delErr) throw delErr;
     },
     onSuccess: () => {
@@ -530,9 +830,7 @@ function MoverItemDialog({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Mover para outra lista</DialogTitle>
-          <DialogDescription>
-            Escolha uma das suas listas para receber o item.
-          </DialogDescription>
+          <DialogDescription>Escolha uma das suas listas para receber o item.</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           {opcoes.length === 0 ? (

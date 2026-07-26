@@ -14,7 +14,7 @@ export const Route = createFileRoute("/_authenticated")({
 
 function AuthenticatedLayout() {
   return (
-    <div className="min-h-screen bg-background pb-20">
+    <div className="min-h-screen bg-background pb-[calc(5rem+env(safe-area-inset-bottom))]">
       <main className="mx-auto max-w-2xl px-4 pt-6">
         <Outlet />
       </main>

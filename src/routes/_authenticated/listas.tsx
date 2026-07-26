@@ -120,7 +120,7 @@ function ListasPage() {
         type="button"
         aria-label="Nova lista"
         onClick={() => setCreating(true)}
-        className="fixed bottom-24 right-5 z-40 grid h-14 w-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform active:scale-95"
+        className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-5 z-40 grid h-14 w-14 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform active:scale-95"
       >
         <Plus className="h-6 w-6" />
       </button>
