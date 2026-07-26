@@ -16,6 +16,7 @@ import { Route as AuthenticatedListasRouteImport } from './routes/_authenticated
 import { Route as AuthenticatedItensRouteImport } from './routes/_authenticated/itens'
 import { Route as AuthenticatedHistoricoRouteImport } from './routes/_authenticated/historico'
 import { Route as AuthenticatedComprarRouteImport } from './routes/_authenticated/comprar'
+import { Route as AuthenticatedListasIdRouteImport } from './routes/_authenticated/listas.$id'
 
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
@@ -51,6 +52,11 @@ const AuthenticatedComprarRoute = AuthenticatedComprarRouteImport.update({
   path: '/comprar',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedListasIdRoute = AuthenticatedListasIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => AuthenticatedListasRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -58,7 +64,8 @@ export interface FileRoutesByFullPath {
   '/comprar': typeof AuthenticatedComprarRoute
   '/historico': typeof AuthenticatedHistoricoRoute
   '/itens': typeof AuthenticatedItensRoute
-  '/listas': typeof AuthenticatedListasRoute
+  '/listas': typeof AuthenticatedListasRouteWithChildren
+  '/listas/$id': typeof AuthenticatedListasIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -66,7 +73,8 @@ export interface FileRoutesByTo {
   '/comprar': typeof AuthenticatedComprarRoute
   '/historico': typeof AuthenticatedHistoricoRoute
   '/itens': typeof AuthenticatedItensRoute
-  '/listas': typeof AuthenticatedListasRoute
+  '/listas': typeof AuthenticatedListasRouteWithChildren
+  '/listas/$id': typeof AuthenticatedListasIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -76,13 +84,28 @@ export interface FileRoutesById {
   '/_authenticated/comprar': typeof AuthenticatedComprarRoute
   '/_authenticated/historico': typeof AuthenticatedHistoricoRoute
   '/_authenticated/itens': typeof AuthenticatedItensRoute
-  '/_authenticated/listas': typeof AuthenticatedListasRoute
+  '/_authenticated/listas': typeof AuthenticatedListasRouteWithChildren
+  '/_authenticated/listas/$id': typeof AuthenticatedListasIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/comprar' | '/historico' | '/itens' | '/listas'
+  fullPaths:
+    | '/'
+    | '/auth'
+    | '/comprar'
+    | '/historico'
+    | '/itens'
+    | '/listas'
+    | '/listas/$id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/comprar' | '/historico' | '/itens' | '/listas'
+  to:
+    | '/'
+    | '/auth'
+    | '/comprar'
+    | '/historico'
+    | '/itens'
+    | '/listas'
+    | '/listas/$id'
   id:
     | '__root__'
     | '/'
@@ -92,6 +115,7 @@ export interface FileRouteTypes {
     | '/_authenticated/historico'
     | '/_authenticated/itens'
     | '/_authenticated/listas'
+    | '/_authenticated/listas/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -151,21 +175,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedComprarRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/listas/$id': {
+      id: '/_authenticated/listas/$id'
+      path: '/$id'
+      fullPath: '/listas/$id'
+      preLoaderRoute: typeof AuthenticatedListasIdRouteImport
+      parentRoute: typeof AuthenticatedListasRoute
+    }
   }
 }
+
+interface AuthenticatedListasRouteChildren {
+  AuthenticatedListasIdRoute: typeof AuthenticatedListasIdRoute
+}
+
+const AuthenticatedListasRouteChildren: AuthenticatedListasRouteChildren = {
+  AuthenticatedListasIdRoute: AuthenticatedListasIdRoute,
+}
+
+const AuthenticatedListasRouteWithChildren =
+  AuthenticatedListasRoute._addFileChildren(AuthenticatedListasRouteChildren)
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedComprarRoute: typeof AuthenticatedComprarRoute
   AuthenticatedHistoricoRoute: typeof AuthenticatedHistoricoRoute
   AuthenticatedItensRoute: typeof AuthenticatedItensRoute
-  AuthenticatedListasRoute: typeof AuthenticatedListasRoute
+  AuthenticatedListasRoute: typeof AuthenticatedListasRouteWithChildren
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedComprarRoute: AuthenticatedComprarRoute,
   AuthenticatedHistoricoRoute: AuthenticatedHistoricoRoute,
   AuthenticatedItensRoute: AuthenticatedItensRoute,
-  AuthenticatedListasRoute: AuthenticatedListasRoute,
+  AuthenticatedListasRoute: AuthenticatedListasRouteWithChildren,
 }
 
 const AuthenticatedRouteRouteWithChildren =
