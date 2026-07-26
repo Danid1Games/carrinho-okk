@@ -14,13 +14,191 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      historico_compras: {
+        Row: {
+          comprado_em: string
+          dono: string
+          id: string
+          item_id: string
+          lista_id: string | null
+          mercado: string | null
+          preco: number | null
+          quantidade: number
+        }
+        Insert: {
+          comprado_em?: string
+          dono: string
+          id?: string
+          item_id: string
+          lista_id?: string | null
+          mercado?: string | null
+          preco?: number | null
+          quantidade?: number
+        }
+        Update: {
+          comprado_em?: string
+          dono?: string
+          id?: string
+          item_id?: string
+          lista_id?: string | null
+          mercado?: string | null
+          preco?: number | null
+          quantidade?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "historico_compras_item_id_fkey"
+            columns: ["item_id"]
+            isOneToOne: false
+            referencedRelation: "itens"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "historico_compras_lista_id_fkey"
+            columns: ["lista_id"]
+            isOneToOne: false
+            referencedRelation: "listas"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      itens: {
+        Row: {
+          codigo_barras: string | null
+          criado_em: string
+          dono: string
+          id: string
+          marca: string | null
+          nome: string
+        }
+        Insert: {
+          codigo_barras?: string | null
+          criado_em?: string
+          dono: string
+          id?: string
+          marca?: string | null
+          nome: string
+        }
+        Update: {
+          codigo_barras?: string | null
+          criado_em?: string
+          dono?: string
+          id?: string
+          marca?: string | null
+          nome?: string
+        }
+        Relationships: []
+      }
+      lista_itens: {
+        Row: {
+          adicionado_em: string
+          comprado: boolean
+          id: string
+          item_id: string
+          lista_id: string
+          preco: number | null
+          quantidade: number
+        }
+        Insert: {
+          adicionado_em?: string
+          comprado?: boolean
+          id?: string
+          item_id: string
+          lista_id: string
+          preco?: number | null
+          quantidade?: number
+        }
+        Update: {
+          adicionado_em?: string
+          comprado?: boolean
+          id?: string
+          item_id?: string
+          lista_id?: string
+          preco?: number | null
+          quantidade?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lista_itens_item_id_fkey"
+            columns: ["item_id"]
+            isOneToOne: false
+            referencedRelation: "itens"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lista_itens_lista_id_fkey"
+            columns: ["lista_id"]
+            isOneToOne: false
+            referencedRelation: "listas"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      lista_membros: {
+        Row: {
+          criado_em: string
+          id: string
+          lista_id: string
+          user_id: string
+        }
+        Insert: {
+          criado_em?: string
+          id?: string
+          lista_id: string
+          user_id: string
+        }
+        Update: {
+          criado_em?: string
+          id?: string
+          lista_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lista_membros_lista_id_fkey"
+            columns: ["lista_id"]
+            isOneToOne: false
+            referencedRelation: "listas"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      listas: {
+        Row: {
+          criado_em: string
+          dono: string
+          id: string
+          mercado: string | null
+          nome: string
+          status: string
+        }
+        Insert: {
+          criado_em?: string
+          dono: string
+          id?: string
+          mercado?: string | null
+          nome: string
+          status?: string
+        }
+        Update: {
+          criado_em?: string
+          dono?: string
+          id?: string
+          mercado?: string | null
+          nome?: string
+          status?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      pode_acessar_lista: {
+        Args: { _lista_id: string; _user_id: string }
+        Returns: boolean
+      }
     }
     Enums: {
       [_ in never]: never
